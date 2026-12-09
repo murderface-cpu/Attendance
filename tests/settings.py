@@ -14,5 +14,13 @@ INSTALLED_APPS = [
 ]
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
 REST_FRAMEWORK = {"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"}
-SPECTACULAR_SETTINGS = {"TITLE": "Attendance API", "VERSION": "0.1.0"}
 ATTENDANCE = {}
+
+from attendance.schema import ENUM_NAME_OVERRIDES  # noqa: E402
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Attendance API",
+    "VERSION": "0.1.0",
+    "ENUM_NAME_OVERRIDES": ENUM_NAME_OVERRIDES,
+    "COMPONENT_SPLIT_REQUEST": True,
+}
