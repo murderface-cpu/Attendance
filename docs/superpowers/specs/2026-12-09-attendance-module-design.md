@@ -73,7 +73,8 @@ All models carry `tenant` (FK) except `Tenant`. Timestamps stored in UTC; `Tenan
 | `DailyRecord` | `person`, `date`, `shift` (nullable), `shift_start`, `shift_end` (snapshot datetimes), `first_in`, `last_out`, `worked_min`, `late_min`, `early_leave_min`, `overtime_min`, `status`, `is_manual_override`, `override_note`. Unique `(person, date)` |
 | `DeviceJob` | `device`, `kind` (`push_user`/`delete_user`/`sync_time`), `payload` (JSON), `status` (`pending`/`claimed`/`done`/`failed`), `error`, timestamps |
 
-If several assignments cover a date, the one with the latest `date_from` wins.
+An assignment covers a day when the day is within `date_from..date_to` and its weekday bit is set.
+If several assignments cover a day, the one with the latest `date_from` wins (ties: newest).
 
 ## Daily status engine
 
@@ -90,8 +91,10 @@ Pure function: `compute(shift_window | None, punches, rules) -> DailyResult`.
   `last_out < shift_end - grace_early`; then `early_leave_min = shift_end - last_out`, else 0.
 - `worked_min = last_out - first_in - break_min` (floored at 0);
   `overtime_min = max(0, worked_min - (scheduled_min - break_min))`.
-- Status precedence: `off` (no shift) → `absent` (no punches) → `incomplete` (one punch)
-  → `late` → `early_leave` → `present`. `leave` and `holiday` are only set by manual override.
+- Status precedence: `off` (no shift) → `scheduled` (no punches, shift not yet started + grace)
+  → `absent` (no punches) → `on_duty` (shift still running: one punch, or `now < shift_end`;
+  shown as `late` instead when the arrival was late) → `incomplete` (one punch, window closed)
+  → `late` → `early_leave` → `present`. The engine takes `now` so today's records are honest. `leave` and `holiday` are only set by manual override.
   Days with no shift but with punches: status `off`, worked time still computed from
   first/last punch of the calendar day.
 - Recompute triggers: punch ingestion (affected person/dates), punch mapping changes,
@@ -100,17 +103,23 @@ Pure function: `compute(shift_window | None, punches, rules) -> DailyResult`.
 
 ## REST API (prefix `/attendance/`)
 
-- `devices/` CRUD; `devices/{id}/users/` list, `PATCH` to map `person`;
-  `devices/{id}/jobs/` create/list.
+- `me/` returns the resolved tenant and caller (integration smoke test).
+- `devices/` CRUD; `device-users/` list (filters: device, `unmapped=true`), `PATCH` to map
+  `person`; `devices/{id}/jobs/` create/list.
 - `people/` CRUD; `PUT people/by-external-id/{external_id}` idempotent upsert.
 - `punches/` list (filters: person, device, date range, `unmapped=true`), `POST` manual punch;
   `POST punches/batch` (agent scope only, up to 500 records, idempotent; returns
   `{created, duplicates, unmapped}`).
 - `shifts/`, `shift-assignments/` CRUD.
-- `daily-records/` list (filters: date range, person, department, status); `PATCH` sets override.
+- `daily-records/` list (filters: date range, person, department, status); a single `date`
+  that is today or yesterday first computes missing/stale records (`ENSURE_TTL_SECONDS`, 60).
+  `PATCH` sets an override; `POST daily-records/{id}/reset/` clears it;
+  `GET daily-records/summary/?date=` returns counts by status.
 - `reports/summary?from=&to=&group=person|department` with `format=json|csv|xlsx`.
-- `agent/heartbeat` (device statuses, clock offsets, counts); `agent/jobs/claim`,
-  `agent/jobs/{id}/complete`.
+- `agent/heartbeat` (device statuses, clock offsets, counts, optional device user list;
+  unknown serials are registered automatically); `agent/jobs/claim`, `agent/jobs/{id}/complete`.
+- Serializer and enum names are prefixed `Attendance…` so they never collide with a host's
+  OpenAPI components; `attendance.schema.ENUM_NAME_OVERRIDES` is provided for drf-spectacular.
 
 Pagination, filtering and error shape follow DRF defaults, overridable by host settings. Agent
 keys cannot call host endpoints and vice versa.
