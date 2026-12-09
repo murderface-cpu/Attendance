@@ -4,7 +4,9 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .. import conf
-from ..models import Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment
+from ..models import (
+    STATUS_CHOICES, DailyRecord, Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment,
+)
 
 
 def localize(value, tenant):
@@ -268,3 +270,38 @@ class AttendanceShiftAssignmentSerializer(serializers.ModelSerializer):
         if start and end and end < start:
             raise serializers.ValidationError({"date_to": ["Must be on or after date_from."]})
         return attrs
+
+
+# --- Host: daily records ----------------------------------------------------------
+
+class AttendanceDailyRecordSerializer(serializers.ModelSerializer):
+    person_name = serializers.CharField(source="person.name", read_only=True)
+    person_external_id = serializers.CharField(source="person.external_id", read_only=True)
+    department = serializers.CharField(source="person.department", read_only=True)
+    shift_name = serializers.CharField(source="shift.name", read_only=True, default=None)
+
+    class Meta:
+        model = DailyRecord
+        fields = ["id", "person", "person_name", "person_external_id", "department", "date", "shift",
+                  "shift_name", "shift_start", "shift_end", "first_in", "last_out", "worked_min", "late_min",
+                  "early_leave_min", "overtime_min", "status", "is_manual_override", "override_note",
+                  "override_by", "computed_at"]
+        read_only_fields = fields
+
+
+class AttendanceDailyOverrideSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=STATUS_CHOICES)
+    first_in = serializers.DateTimeField(required=False, allow_null=True)
+    last_out = serializers.DateTimeField(required=False, allow_null=True)
+    note = serializers.CharField(max_length=500, allow_blank=True, required=False, default="")
+
+    def validate(self, attrs):
+        if attrs.get("first_in") and attrs.get("last_out") and attrs["last_out"] <= attrs["first_in"]:
+            raise serializers.ValidationError({"last_out": ["Must be after first_in."]})
+        return attrs
+
+
+class AttendanceDailySummarySerializer(serializers.Serializer):
+    date = serializers.DateField()
+    counts = serializers.DictField(child=serializers.IntegerField())
+    total = serializers.IntegerField()

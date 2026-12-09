@@ -1,18 +1,22 @@
-from django.db.models import ProtectedError
+from datetime import timedelta
+
+from django.db.models import Count, ProtectedError
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.fields import DateField
 from rest_framework.response import Response
 
 from ..auth import actor
-from ..models import Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment
-from ..services.daily import recompute_for_punches, recompute_recent
+from ..engine import ALL_STATUSES
+from ..models import DailyRecord, Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment
+from ..services.daily import ensure_day, local_today, recompute_day, recompute_for_punches, recompute_recent
 from ..services.mapping import map_device_user
 from . import serializers as s
 from .base import HostAPIMixin, TenantModelViewSet
-from .filters import AssignmentFilter, DeviceUserFilter, PersonFilter, PunchFilter
+from .filters import AssignmentFilter, DailyRecordFilter, DeviceUserFilter, PersonFilter, PunchFilter
 
 
 class PersonViewSet(TenantModelViewSet):
@@ -146,3 +150,78 @@ class ShiftAssignmentViewSet(TenantModelViewSet):
         person, start, end = instance.person, instance.date_from, instance.date_to
         instance.delete()
         recompute_recent(person, start, end)
+
+
+def _parse_date(value, name="date"):
+    try:
+        return DateField().to_internal_value(value)
+    except ValidationError:
+        raise ValidationError({name: ["Use YYYY-MM-DD."]})
+
+
+class DailyRecordViewSet(HostAPIMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+                         mixins.UpdateModelMixin, viewsets.GenericViewSet):
+    serializer_class = s.AttendanceDailyRecordSerializer
+    filterset_class = DailyRecordFilter
+    http_method_names = ["get", "post", "patch", "head", "options"]  # no PUT; POST is for reset only
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return DailyRecord.objects.none()
+        return DailyRecord.objects.filter(tenant=self.tenant).select_related("person", "shift")
+
+    def _ensure(self, day):
+        today = local_today(self.tenant)
+        if day in (today, today - timedelta(days=1)):
+            ensure_day(self.tenant, day)
+
+    def list(self, request, *args, **kwargs):
+        if request.query_params.get("date"):
+            self._ensure(_parse_date(request.query_params["date"]))
+        return super().list(request, *args, **kwargs)
+
+    @extend_schema(request=s.AttendanceDailyOverrideSerializer, responses=s.AttendanceDailyRecordSerializer)
+    def partial_update(self, request, pk=None):
+        record = self.get_object()
+        body = s.AttendanceDailyOverrideSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        record.status = data["status"]
+        if "first_in" in data:
+            record.first_in = data["first_in"]
+        if "last_out" in data:
+            record.last_out = data["last_out"]
+        if record.first_in and record.last_out:
+            minutes = int((record.last_out - record.first_in).total_seconds() // 60)
+            record.worked_min = max(0, minutes - (record.shift.break_min if record.shift else 0))
+        record.is_manual_override = True
+        record.override_note = data["note"]
+        record.override_by = actor(request)
+        record.save()
+        return Response(s.AttendanceDailyRecordSerializer(record).data)
+
+    @extend_schema(request=None, responses=s.AttendanceDailyRecordSerializer)
+    @action(detail=True, methods=["post"])
+    def reset(self, request, pk=None):
+        record = self.get_object()
+        record.is_manual_override = False
+        record.override_note = ""
+        record.override_by = ""
+        record.save()
+        fresh = recompute_day(record.person, record.date)
+        if fresh is None:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(s.AttendanceDailyRecordSerializer(fresh).data)
+
+    @extend_schema(parameters=[OpenApiParameter("date", str, required=True)],
+                   responses=s.AttendanceDailySummarySerializer)
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        day = _parse_date(request.query_params.get("date", ""))
+        self._ensure(day)
+        rows = (DailyRecord.objects.filter(tenant=self.tenant, date=day)
+                .values("status").annotate(n=Count("id")))
+        counts = {st: 0 for st in ALL_STATUSES}
+        for row in rows:
+            counts[row["status"]] = row["n"]
+        return Response({"date": day, "counts": counts, "total": sum(counts.values())})

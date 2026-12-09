@@ -3,7 +3,7 @@ from datetime import datetime, time, timedelta
 import django_filters
 from django.db.models import Q
 
-from ..models import DeviceUser, Person, Punch, ShiftAssignment
+from ..models import DailyRecord, DeviceUser, Person, Punch, ShiftAssignment
 
 
 class PersonFilter(django_filters.FilterSet):
@@ -53,3 +53,13 @@ class AssignmentFilter(django_filters.FilterSet):
 
     def filter_active_on(self, qs, name, value):
         return qs.filter(date_from__lte=value).filter(Q(date_to__isnull=True) | Q(date_to__gte=value))
+
+
+class DailyRecordFilter(django_filters.FilterSet):
+    date_from = django_filters.DateFilter(field_name="date", lookup_expr="gte")
+    date_to = django_filters.DateFilter(field_name="date", lookup_expr="lte")
+    department = django_filters.CharFilter(field_name="person__department")
+
+    class Meta:
+        model = DailyRecord
+        fields = ["date", "person", "status"]
