@@ -7,6 +7,7 @@ from .api.views_host import (
     ShiftViewSet,
 )
 from .api.views_meta import WhoAmIView
+from .api.views_reports import ReportSummaryView
 
 app_name = "attendance"
 
@@ -27,5 +28,6 @@ urlpatterns = [
     path("agent/heartbeat/", HeartbeatView.as_view(), name="agent-heartbeat"),
     path("agent/jobs/claim/", JobClaimView.as_view(), name="agent-job-claim"),
     path("agent/jobs/<uuid:pk>/complete/", JobCompleteView.as_view(), name="agent-job-complete"),
+    path("reports/summary/", ReportSummaryView.as_view(), name="report-summary"),
     path("", include(router.urls)),
 ]
