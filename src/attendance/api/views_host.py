@@ -1,14 +1,18 @@
+from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from ..models import Device, DeviceJob, DeviceUser, Person
+from ..auth import actor
+from ..models import Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment
+from ..services.daily import recompute_for_punches, recompute_recent
 from ..services.mapping import map_device_user
 from . import serializers as s
 from .base import HostAPIMixin, TenantModelViewSet
-from .filters import DeviceUserFilter, PersonFilter
+from .filters import AssignmentFilter, DeviceUserFilter, PersonFilter, PunchFilter
 
 
 class PersonViewSet(TenantModelViewSet):
@@ -80,3 +84,65 @@ class DeviceUserViewSet(HostAPIMixin, mixins.ListModelMixin, mixins.RetrieveMode
         instance = serializer.instance
         if "person" in serializer.validated_data:
             map_device_user(instance, serializer.validated_data["person"])
+
+
+class PunchViewSet(TenantModelViewSet):
+    model = Punch
+    serializer_class = s.AttendancePunchSerializer
+    filterset_class = PunchFilter
+    http_method_names = ["get", "post", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return super().get_queryset().select_related("person", "device")
+
+    def perform_create(self, serializer):
+        punch = serializer.save(tenant=self.tenant, source="manual", created_by=actor(self.request))
+        recompute_for_punches([punch])
+
+    def perform_destroy(self, instance):
+        if instance.source != "manual":
+            raise ValidationError({"detail": "Only manual punches can be deleted."})
+        person, ts = instance.person, instance.timestamp
+        instance.delete()
+        if person:
+            # An unsaved stand-in so the deleted punch's days are recomputed.
+            recompute_for_punches([Punch(person=person, timestamp=ts)])
+
+
+class ShiftViewSet(TenantModelViewSet):
+    model = Shift
+    serializer_class = s.AttendanceShiftSerializer
+
+    def perform_update(self, serializer):
+        shift = serializer.save()
+        for a in shift.assignments.select_related("person__tenant"):
+            recompute_recent(a.person, a.date_from, a.date_to)
+
+    def perform_destroy(self, instance):
+        try:
+            instance.delete()
+        except ProtectedError:
+            raise ValidationError({"detail": "This shift is assigned to people; remove the assignments first."})
+
+
+class ShiftAssignmentViewSet(TenantModelViewSet):
+    model = ShiftAssignment
+    serializer_class = s.AttendanceShiftAssignmentSerializer
+    filterset_class = AssignmentFilter
+
+    def get_queryset(self):
+        return super().get_queryset().select_related("person", "shift")
+
+    def perform_create(self, serializer):
+        a = serializer.save(tenant=self.tenant)
+        recompute_recent(a.person, a.date_from, a.date_to)
+
+    def perform_update(self, serializer):
+        before = serializer.instance.date_from
+        a = serializer.save()
+        recompute_recent(a.person, min(before, a.date_from), None)
+
+    def perform_destroy(self, instance):
+        person, start, end = instance.person, instance.date_from, instance.date_to
+        instance.delete()
+        recompute_recent(person, start, end)

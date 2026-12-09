@@ -2,7 +2,9 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .api.views_agent import HeartbeatView, JobClaimView, JobCompleteView, PunchBatchView
-from .api.views_host import DeviceUserViewSet, DeviceViewSet, PersonViewSet
+from .api.views_host import (
+    DeviceUserViewSet, DeviceViewSet, PersonViewSet, PunchViewSet, ShiftAssignmentViewSet, ShiftViewSet,
+)
 from .api.views_meta import WhoAmIView
 
 app_name = "attendance"
@@ -12,6 +14,9 @@ router.include_root_view = False
 router.register("people", PersonViewSet, basename="person")
 router.register("devices", DeviceViewSet, basename="device")
 router.register("device-users", DeviceUserViewSet, basename="device-user")
+router.register("punches", PunchViewSet, basename="punch")
+router.register("shifts", ShiftViewSet, basename="shift")
+router.register("shift-assignments", ShiftAssignmentViewSet, basename="shift-assignment")
 
 urlpatterns = [
     path("me/", WhoAmIView.as_view(), name="me"),

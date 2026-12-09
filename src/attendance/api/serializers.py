@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .. import conf
-from ..models import Device, DeviceJob, DeviceUser, Person
+from ..models import Device, DeviceJob, DeviceUser, Person, Punch, Shift, ShiftAssignment
 
 
 def localize(value, tenant):
@@ -202,4 +202,69 @@ class AttendanceDeviceJobSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"payload": {"person": ["Unknown person."]}})
             data["person"] = str(data["person"])
         attrs["payload"] = data
+        return attrs
+
+
+# --- Host: punches, shifts, assignments ------------------------------------------
+
+class AttendancePunchSerializer(serializers.ModelSerializer):
+    # Nullable in responses (device punches from unlinked users); required when creating.
+    person = TenantScopedPKField(queryset=Person.objects.all(), allow_null=True)
+    person_name = serializers.CharField(source="person.name", read_only=True, default=None)
+    device_name = serializers.CharField(source="device.name", read_only=True, default=None)
+
+    class Meta:
+        model = Punch
+        fields = ["id", "person", "person_name", "device", "device_name", "device_user_id", "timestamp",
+                  "punch_type", "verify_method", "source", "note", "created_by", "created_at"]
+        read_only_fields = ["device", "device_user_id", "verify_method", "source", "created_by", "created_at"]
+
+    def validate_person(self, value):
+        if value is None:
+            raise serializers.ValidationError("Choose who this punch is for.")
+        return value
+
+
+class AttendanceShiftSerializer(serializers.ModelSerializer):
+    is_overnight = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Shift
+        fields = ["id", "name", "start_time", "end_time", "grace_late_min", "grace_early_min", "break_min",
+                  "is_overnight"]
+
+    def get_is_overnight(self, obj) -> bool:
+        return obj.end_time <= obj.start_time
+
+    def validate_name(self, value):
+        qs = Shift.objects.filter(tenant=self.context["tenant"], name=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("A shift with this name already exists.")
+        return value
+
+
+class AttendanceShiftAssignmentSerializer(serializers.ModelSerializer):
+    person = TenantScopedPKField(queryset=Person.objects.all())
+    shift = TenantScopedPKField(queryset=Shift.objects.all())
+    person_name = serializers.CharField(source="person.name", read_only=True)
+    shift_name = serializers.CharField(source="shift.name", read_only=True)
+
+    class Meta:
+        model = ShiftAssignment
+        fields = ["id", "person", "person_name", "shift", "shift_name", "date_from", "date_to", "weekdays",
+                  "created_at"]
+        read_only_fields = ["created_at"]
+
+    def validate_weekdays(self, value):
+        if not 1 <= value <= 127:
+            raise serializers.ValidationError("Pick at least one weekday (bitmask 1-127, bit 0 = Monday).")
+        return value
+
+    def validate(self, attrs):
+        start = attrs.get("date_from", getattr(self.instance, "date_from", None))
+        end = attrs.get("date_to", getattr(self.instance, "date_to", None))
+        if start and end and end < start:
+            raise serializers.ValidationError({"date_to": ["Must be on or after date_from."]})
         return attrs
