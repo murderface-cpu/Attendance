@@ -8,3 +8,5 @@ build/
 *.sqlite3
 schema.yaml
 node_modules/
+.vercel
+.env*

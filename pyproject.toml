@@ -26,3 +26,6 @@ packages = ["src/attendance"]
 DJANGO_SETTINGS_MODULE = "tests.settings"
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+
+[tool.vercel.scripts]
+build = "python standalone/vercel_build.py"
