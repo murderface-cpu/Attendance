@@ -1,4 +1,0 @@
-# Deployment dependencies (Vercel / standalone). The package's own dependencies are in pyproject.toml.
-.
-psycopg[binary]>=3.2
-dj-database-url>=2.2

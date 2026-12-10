@@ -9,8 +9,8 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-if str(BASE_DIR / "src") not in sys.path:  # run from a checkout without installing the package
-    sys.path.insert(0, str(BASE_DIR / "src"))
+if str(BASE_DIR.parent / "src") not in sys.path:  # run from a checkout without installing the package
+    sys.path.insert(0, str(BASE_DIR.parent / "src"))
 
 from attendance.schema import ENUM_NAME_OVERRIDES  # noqa: E402
 
@@ -46,8 +46,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
 ]
-ROOT_URLCONF = "standalone.urls"
-WSGI_APPLICATION = "standalone.wsgi.application"
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
 TEMPLATES = [{
     "BACKEND": "django.template.backends.django.DjangoTemplates",
     "APP_DIRS": True,
@@ -71,7 +71,7 @@ def _database():
             "PORT": os.environ.get("POSTGRES_PORT", "5432"),
         }
     return {"ENGINE": "django.db.backends.sqlite3",
-            "NAME": os.environ.get("SQLITE_PATH", str(BASE_DIR / "standalone" / "db.sqlite3"))}
+            "NAME": os.environ.get("SQLITE_PATH", str(BASE_DIR / "db.sqlite3"))}
 
 
 DATABASES = {"default": _database()}

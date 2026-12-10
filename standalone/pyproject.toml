@@ -1,0 +1,16 @@
+[project]
+name = "attendance-standalone"
+version = "0.1.0"
+description = "Standalone deployment of django-attendance (Vercel, Docker or a plain server)"
+requires-python = ">=3.12"
+dependencies = [
+  "django-attendance",
+  "psycopg[binary]>=3.2",
+  "dj-database-url>=2.2",
+]
+
+[tool.uv.sources]
+django-attendance = { path = "..", editable = false }
+
+[tool.vercel.scripts]
+build = "python config/vercel_build.py"
